@@ -429,8 +429,10 @@ export default function GroupTournaments({ groupId, groupUrl, groupName, groupMe
                 <TableIdentityBadge groupName={groupName} compact />
             </div>
             <p className="mb-3 px-1 text-black/55 dark:text-white/55">{formatTime(selected.scheduled_at)}</p>
-            <TableActionCard title={tournamentCardTitle} message={tournamentCardMessage} actions={tournamentActions} pending={cardPending || starting || savingIntent} />
-            {!!selected.tables?.length && <section className="my-5" aria-label={t("navigation.tables")}>
+            <div className="mb-5">
+                <TableActionCard title={tournamentCardTitle} message={tournamentCardMessage} actions={tournamentActions} pending={cardPending || starting || savingIntent} />
+            </div>
+            {!!selected.tables?.length && <section className="mb-5" aria-label={t("navigation.tables")}>
                 <h2 className="mb-2 px-1 text-xl font-semibold">{t("navigation.tables")}</h2>
                 <TableCards horizontal tables={[...selected.tables].reverse().map(table => ({ ...table, group_id: groupId }))} getKey={table => table.instance_id}
                     isClosing={() => false} onClosed={() => {}} onEnter={table => enterTable(table.table_code)}

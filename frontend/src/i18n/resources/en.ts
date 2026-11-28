@@ -9,7 +9,7 @@ export const en = {
             checkedInCount_other: '{{count}} players checked in',
 
             attendanceChoose: 'Choose yes, maybe, or no.',
-            attendanceResponse: 'Your response: {{response}}',
+            attendanceResponse: '{{response}}',
             checkInTitle: 'Ready to join?',
             checkInWaiting: 'Waiting for the other players…',
 
