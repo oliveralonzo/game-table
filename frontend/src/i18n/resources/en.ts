@@ -4,6 +4,7 @@ export const en = {
     groups: {
         tournaments: {
             waitingHost: 'Waiting for the host',
+            waitingHostMessage: 'The tournament starts when the host starts it.',
             checkInAction: 'Check in',
             checkedInCount_one: '{{count}} player checked in',
             checkedInCount_other: '{{count}} players checked in',

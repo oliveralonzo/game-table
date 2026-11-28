@@ -4,6 +4,7 @@ export const ptBR = {
     groups: {
         tournaments: {
             waitingHost: 'Aguardando o anfitrião',
+            waitingHostMessage: 'O torneio começa quando o anfitrião iniciar.',
             checkInAction: 'Confirmar presença',
             checkedInCount_one: '{{count}} jogador confirmado',
             checkedInCount_other: '{{count}} jogadores confirmados',

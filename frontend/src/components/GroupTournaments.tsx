@@ -322,7 +322,9 @@ export default function GroupTournaments({ groupId, groupUrl, groupName, groupMe
         : t(`groups.tournaments.${selected?.stage === "draft" ? "partnerDraft" : selected?.stage === "knockout" ? "knockout" : selected?.stage === "completed" ? "completed" : selected?.stage === "interrupted" ? "interrupted" : "tournament"}`);
     const tournamentCardMessage = attendanceCard ? t(selected?.attendance_response ? "groups.tournaments.attendanceResponse" : "groups.tournaments.attendanceChoose", {
         response: selected?.attendance_response ? t(`groups.tournaments.response.${selected.attendance_response}`) : "",
-    }) : checkInCard ? t("groups.tournaments.checkedInCount", { count: selected?.checked_in_count ?? 0 })
+    }) : checkInCard ? selected?.checked_in && !hostStartCard
+        ? t("groups.tournaments.waitingHostMessage")
+        : t("groups.tournaments.checkedInCount", { count: selected?.checked_in_count ?? 0 })
         : selected?.draft_prompt ? selected.draft_prompt.decision === "ready"
             ? t("table.actionCard.selectedNextMessage", { time: draftTime, name: groupMembers.find(member => member.account_id === selected.draft_prompt?.captain)?.username ?? groupMembers.find(member => member.account_id === selected.draft_prompt?.captain)?.name ?? "" })
             : t("table.actionCard.choosePartnerMessage", { time: draftTime })
@@ -360,9 +362,9 @@ export default function GroupTournaments({ groupId, groupUrl, groupName, groupMe
     ] : [
         cardAction("decline", t("table.actionCard.no"), X, () => void cardRequest("tournament:draft", { slot: selected.draft_prompt?.slot, accepted: false })),
         cardAction("confirm", t("table.readiness.ready"), Check, () => void cardRequest("tournament:draft", { slot: selected.draft_prompt?.slot, accepted: true }), true),
-    ] : selected?.assignment ? [cardAction("enter", t("groups.tournaments.cardEnter"), ArrowRight, () => {
+    ] : selected?.assignment ? [{ ...cardAction("enter", t("groups.tournaments.cardEnter"), ArrowRight, () => {
         setCardPending(true); enterTable(selected.assignment!.table_code, () => setCardPending(false));
-    })] : selected && (!selected.stage || selected.stage === "scheduled") && !selected.readiness_deadline && settings?.can_edit && selected.scheduled_at <= now ? [
+    }), tonal: false }] : selected && (!selected.stage || selected.stage === "scheduled") && !selected.readiness_deadline && settings?.can_edit && selected.scheduled_at <= now ? [
         cardAction("start", t("groups.tournaments.start"), Check, () => void start(), true),
     ] : [{ ...cardAction("waiting", selected?.stage === "completed" ? t("groups.tournaments.completed") : selected?.stage === "interrupted" ? t("groups.tournaments.interrupted") : selected?.stage === "qualification" || selected?.stage === "knockout"
         ? t("table.actionCard.watch") : t("table.readiness.ready"),
@@ -487,6 +489,7 @@ export default function GroupTournaments({ groupId, groupUrl, groupName, groupMe
                     )}
                 </div>
             </section>}
+            {!scheduled && <>
             <h2 className="mb-2 px-1 text-xl font-semibold">{t("groups.tournaments.results")}</h2>
             <GroupActivityTabs view={activityView} onChange={setActivityView} />
             {activityView === "history" && <div className="mb-5">
@@ -501,6 +504,7 @@ export default function GroupTournaments({ groupId, groupUrl, groupName, groupMe
                     entries={standings.slice((page - 1) * LEADERBOARD_PAGE_SIZE, page * LEADERBOARD_PAGE_SIZE)}
                     onPrevious={() => setStandingPage(page - 1)} onNext={() => setStandingPage(page + 1)} />
             </section>}
+            </>}
             {draftChooser === draftOffer && draftOffer && selected.draft_prompt?.decision === "partner_choice" && <PostGameDialog
                 selfId="self" showRandomChoice={false} onCloseChooser={() => setDraftChooser(null)} promptContext={t("groups.tournaments.partnerDraft")}
                 memberNames={Object.fromEntries(groupMembers.map(member => [member.account_id, member.username ? `@${member.username}` : member.name]))}
@@ -515,11 +519,12 @@ export default function GroupTournaments({ groupId, groupUrl, groupName, groupMe
                         accepted: "keep_playing" in response && response.keep_playing,
                     }).then(result => { setSelected(result.tournament); setDraftChooser(null); done(true); }, () => done(false));
                 }} />}
-            {(!selected.stage || selected.stage === "scheduled") && <>
+            {scheduled && <>
                 <div className="flex justify-center">
                     <InviteButton onInvite={handleInvite} inviteCopied={inviteCopied} />
                 </div>
                 <TableInviteDialog shareText={inviteText} fallbackInviteUrl={fallbackInviteUrl} onCloseInviteFallback={closeInviteFallback} />
+            </>}
                 <section aria-label={t("groups.tournaments.attendance")}>
                     {attendancePeople.length > 0 ? <LobbyRoster groupId={groupId} people={attendancePeople} flush showSeatLocation={false}
                         title={t("groups.tournaments.attendance")} className="[&>h2]:!px-1 [&>p]:!px-1 [&>.k-list]:!mx-0"
@@ -530,7 +535,6 @@ export default function GroupTournaments({ groupId, groupUrl, groupName, groupMe
                         })} />
                         : <p className="px-1 text-sm text-black/55 dark:text-white/55">{t("groups.tournaments.noResponses")}</p>}
                 </section>
-            </>}
             {canDelete && <div className="mt-4 px-1">
                 <Button type="button" inline clear className="!text-red-600 dark:!text-red-400"
                     disabled={starting || deleting} onClick={() => setDeleteTarget(selected.id)}>

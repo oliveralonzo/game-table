@@ -4,6 +4,7 @@ export const es = {
     groups: {
         tournaments: {
             waitingHost: 'Esperando al anfitrión',
+            waitingHostMessage: 'El torneo comienza cuando lo inicie el anfitrión.',
             checkInAction: 'Estoy aquí',
             checkedInCount_one: '{{count}} jugador listo',
             checkedInCount_other: '{{count}} jugadores listos',
