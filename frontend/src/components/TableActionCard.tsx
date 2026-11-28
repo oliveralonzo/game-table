@@ -6,9 +6,9 @@ export default function TableActionCard({ title, message, actions, pending = fal
     return (
 <Card className="!mx-0 !mt-3 !mb-0" contentWrap={false}>
                     <div className="flex items-center gap-3 p-3 sm:gap-4 sm:p-4">
-                        <div className="min-w-0 flex-1">
+                        <div className="flex min-h-[calc(1.25em+0.25rem+35.75px)] min-w-0 flex-1 flex-col justify-center">
                             <h2 className="text-base font-semibold leading-tight">{title}</h2>
-                            <p id={messageId} className="mt-1 flex min-h-[2lh] items-center text-[13px] leading-snug text-black/55 dark:text-white/55">{message}</p>
+                            <p id={messageId} className="mt-1 text-[13px] leading-snug text-black/55 dark:text-white/55">{message}</p>
                         </div>
                         <div className="flex shrink-0 gap-2">
                             {actions.map(action => <Button key={action.key} type="button" inline
