@@ -341,7 +341,7 @@ export default function GroupTournaments({ groupId, groupUrl, groupName, groupMe
     };
     const cardAction = (key: string, label: string, Icon: TableAction["Icon"], onClick: () => void, green = false): TableAction =>
         ({ key, label, Icon, onClick, green, tonal: !green, disabled: draftExpired, pending: cardPending });
-    const tournamentActions: TableAction[] = attendanceCard ? (["yes", "maybe", "no"] as const).map(response => ({
+    const tournamentActions: TableAction[] = attendanceCard ? (["no", "maybe", "yes"] as const).map(response => ({
         key: response, label: t(`groups.tournaments.response.${response}`),
         Icon: response === "yes" ? Check : response === "maybe" ? CircleHelp : X,
         selected: selected?.attendance_response === response,
