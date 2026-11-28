@@ -1,3 +1,4 @@
+import TournamentTableProgress from "game-table/components/TournamentTableProgress";
 import PostGameDialog from "game-table/components/PostGameDialog";
 import { useTableSocket } from "game-table/context/TableSocket";
 import { useTable } from "game-table/context/TableState";
@@ -89,6 +90,7 @@ type Props = {
     lifecycleAction?: ReactNode;
     showReactions?: boolean;
     fixedChrome?: boolean;
+    inlinePlayConfirmation?: boolean;
 };
 
 export default function TableFrame({
@@ -114,13 +116,15 @@ export default function TableFrame({
     lifecycleAction,
     showReactions = true,
     fixedChrome = false,
+    inlinePlayConfirmation = false,
 }: Props) {
     const { t } = useTranslation();
     const [activeTool, setActiveTool] = useState<TableTool | null>(null);
     const { state: progressState } = useTable();
     const { respondPostGame, setQueued } = useTableSocket();
+    const showTournamentProgress = fullBleed && !!progressState.tableView?.tournament_progress;
     const start = progressState.tableView?.start_game_confirmation;
-    const progressId = start?.status === "pending" ? start.id : progressState.tableView?.post_game_transition?.seating_blocked
+    const progressId = start?.status === "pending" ? start.id : !inlinePlayConfirmation && progressState.tableView?.post_game_transition?.seating_blocked
         ? progressState.tableView.post_game_transition.id
         : progressState.tableView?.end_game_confirmation?.status === 'pending' ? progressState.tableView.end_game_confirmation.id : null;
     const seenProgressId = useRef<string | null>(null);
@@ -527,8 +531,9 @@ export default function TableFrame({
                 <main
                     className={`relative z-[1] ${fullBleed ? "min-h-0 flex-1" : "mx-auto"} ${mainClassName}`}
                 >
-                    <div className={contentClassName}>
-                        {children}
+                    <div className={`${contentClassName} ${showTournamentProgress ? "flex flex-col" : ""}`}>
+                        {showTournamentProgress && <div className="mx-auto w-full max-w-xl shrink-0 px-4 pb-3"><TournamentTableProgress /></div>}
+                        <div className={showTournamentProgress ? "relative min-h-0 flex-1" : "contents"}>{children}</div>
                     </div>
                 </main>
 
@@ -577,6 +582,7 @@ export default function TableFrame({
                 )}
 
                 {progressState.tableView?.post_game_transition && progressState.selfMemberId ? <PostGameDialog
+                    inlinePlayConfirmation={inlinePlayConfirmation}
                     transition={progressState.tableView.post_game_transition}
                     selfId={progressState.selfMemberId}
                     onRespond={respondPostGame}

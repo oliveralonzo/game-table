@@ -22,11 +22,15 @@ type Props = {
     promptContext?: string;
     memberNames?: Record<string, string>;
     canQueue?: boolean;
+    inlinePlayConfirmation?: boolean;
+    onCloseChooser?: () => void;
+    showRandomChoice?: boolean;
     onQueue?: (onResult: (saved: boolean) => void) => void;
     onRespond: (transitionId: string, response: Response, onResult: (saved: boolean) => void) => void;
 };
 
 export default function PostGameDialog(props: Props) {
+    if (props.inlinePlayConfirmation) return null;
     const notification = props.transition.selection_notifications?.[props.selfId];
     if (notification) return <SelectionNotice key={`${props.transition.id}:${notification.player}`} {...props} notification={notification} />;
     const player = props.transition.players[props.selfId];
@@ -72,7 +76,7 @@ function SelectionNotice({ notification, canQueue = false, onQueue, memberNames 
         </div>} />;
 }
 
-function PlayerPrompt({ transition, selfId, onRespond, promptContext, memberNames = {} }: Props) {
+function PlayerPrompt({ transition, selfId, onRespond, promptContext, memberNames = {}, onCloseChooser, showRandomChoice = true }: Props) {
     const { t } = useTranslation();
     const player = transition.players[selfId];
     const [now, setNow] = useState(Date.now());
@@ -145,6 +149,7 @@ function PlayerPrompt({ transition, selfId, onRespond, promptContext, memberName
         <Dialog
             opened
             backdrop
+            onBackdropClick={playerChoice && !pending ? onCloseChooser : undefined}
             role="dialog"
             aria-label={title ?? status}
             title={title ? <span className="mx-auto block max-w-[18rem] whitespace-normal wrap-anywhere text-center">{promptContext && <span className="block">{promptContext}</span>}{title}</span> : undefined}
@@ -165,10 +170,11 @@ function PlayerPrompt({ transition, selfId, onRespond, promptContext, memberName
                             {memberNames[id] ?? id}
                         </DialogButton>
                     ))}
-                        <DialogButton disabled={disabled} onClick={() => respond({ selected_player: '__random__' })}>
+                        {showRandomChoice && <DialogButton disabled={disabled} onClick={() => respond({ selected_player: '__random__' })}>
                             {t('table.queue.either')}
-                        </DialogButton>
-                        <DialogButton disabled={disabled} onClick={() => respond({ selected_player: '__cancel__' })}>
+                        </DialogButton>}
+                        <DialogButton disabled={pending || (!onCloseChooser && count === 0)}
+                            onClick={() => onCloseChooser ? onCloseChooser() : respond({ selected_player: '__cancel__' })}>
                             {t('table.queue.cancelChoice')}
                         </DialogButton>
                     </> : keepPlaying ? <>

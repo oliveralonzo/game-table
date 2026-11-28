@@ -1,3 +1,4 @@
+import TableActionCard, { type TableAction } from "game-table/components/TableActionCard";
 import GroupActivityTabs, { type GroupActivityView } from "game-table/components/GroupActivityTabs";
 import GroupHistoryPreview from "game-table/components/GroupHistoryPreview";
 import type { GroupActivity } from "game-table/types/groupActivity";
@@ -13,8 +14,8 @@ import { Fragment, useCallback, useEffect, useId, useRef, useState } from "react
 import { createPortal } from "react-dom";
 import AppLoadingScreen from "game-table/components/AppLoadingScreen";
 import TableIdentityBadge from "game-table/components/TableIdentityBadge";
-import { Badge, Button, Card, Dialog, DialogButton, Glass, List, ListItem, Preloader, Segmented, SegmentedButton } from "konsta/react";
-import { CalendarDays, Check, CircleHelp, Plus, X } from "lucide-react";
+import { Button, Card, Dialog, DialogButton, Glass, List, ListItem } from "konsta/react";
+import { CalendarDays, Check, CircleHelp, Plus, X, ArrowRight, UserRoundPlus, Shuffle, Eye } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuthSession } from "game-table/context/AuthSessionContext";
@@ -31,7 +32,7 @@ import { buildInitialLabelsById } from "game-table/utils/playerInitialLabels";
 import type { GroupMember } from "game-table/context/TableSocket";
 import TournamentCreateSheet from "game-table/components/TournamentCreateSheet";
 
-type Tournament = { id: string; scheduled_at: number; rules: unknown; status: "scheduled"; stage?: string; standings?: Omit<LeaderboardEntry, "username">[]; bracket?: { stage: "semifinal" | "final"; pairs: (string[] | null)[]; scores: number[] | null; games?: [number, number][]; live_score?: [number, number] | null; table_code: string | null }[]; round?: number; can_enter_late?: boolean; champions?: string[]; draft_prompt?: { slot: number; decision: "ready" | "partner_choice"; deadline: number; candidates?: string[] }; tables?: GroupTable[]; assignment?: { id: string; table_code: string; deadline: number } | null; readiness_deadline?: number | null; readiness_id?: string; awaiting_response?: boolean; attendance_intent_count?: number | null; attendance_intent?: boolean; attendance_response?: "yes" | "maybe" | "no" | null; attendance_maybe_count?: number; attendance_roster?: AttendancePerson[] };
+type Tournament = { id: string; scheduled_at: number; rules: unknown; status: "scheduled"; stage?: string; check_in_opens_at?: number; check_in_open?: boolean; checked_in?: boolean; checked_in_count?: number; can_start?: boolean; is_participant?: boolean; round_role?: "bye" | "waiting"; standings?: Omit<LeaderboardEntry, "username">[]; bracket?: { stage: "semifinal" | "final"; pairs: (string[] | null)[]; scores: number[] | null; games?: [number, number][]; live_score?: [number, number] | null; table_code: string | null }[]; round?: number; can_enter_late?: boolean; champions?: string[]; draft_prompt?: { slot: number; decision: "ready" | "partner_choice"; deadline: number; captain?: string; candidates?: string[] }; tables?: GroupTable[]; assignment?: { id: string; table_code: string; deadline: number; backup?: boolean } | null; readiness_deadline?: number | null; readiness_id?: string; awaiting_response?: boolean; attendance_intent_count?: number | null; attendance_intent?: boolean; attendance_response?: "yes" | "maybe" | "no" | null; attendance_maybe_count?: number; attendance_roster?: AttendancePerson[] };
 type GroupSettings = { rules: unknown; can_edit: boolean };
 
 export default function GroupTournaments({ groupId, groupUrl, groupName, groupMembers, gamePlugin, onTournamentRules }: {
@@ -291,7 +292,8 @@ export default function GroupTournaments({ groupId, groupUrl, groupName, groupMe
             emit("tournament:leave_view", { tournament_id: tournamentId });
         };
     }, [tournamentId, isCreating, emit]);
-    const [dismissedAssignment, setDismissedAssignment] = useState<string>();
+    const [cardPending, setCardPending] = useState(false);
+    const [draftChooser, setDraftChooser] = useState<string | null>(null);
     const enterTable = (code: string, done: (ok: boolean) => void = () => {}) => {
         const self = groupMembers.find(member => member.is_self);
         if (!self) { done(false); return; }
@@ -303,22 +305,74 @@ export default function GroupTournaments({ groupId, groupUrl, groupName, groupMe
             navigate(encodeTableCodePath(tableCode), { state: { returnToTournament: `${groupUrl}/tournaments/${tournamentId}` } });
         });
     };
-    const joinLate = async () => {
-        if (!selected?.can_enter_late || starting) return;
-        setStarting(true);
-        try {
-            const result = await request<{ tournament: Tournament }>("tournament:late_join", { tournament_id: selected.id });
-            setSelected(result.tournament);
-        } catch { setError(t("groups.tables.enterError")); }
-        finally { setStarting(false); }
-    };
+    const draftOffer = selected?.draft_prompt ? JSON.stringify([selected.id, selected.draft_prompt.slot, selected.draft_prompt.deadline]) : null;
+    const draftSeconds = Math.max(0, Math.ceil(((selected?.draft_prompt?.deadline ?? Date.now()) - Date.now()) / 1000));
+    const draftTime = `${Math.floor(draftSeconds / 60)}:${String(draftSeconds % 60).padStart(2, "0")}`;
+    const draftExpired = !!selected?.draft_prompt && selected.draft_prompt.deadline <= Date.now();
     const roundLabel = t("groups.tournaments.roundOne", { round: selected?.round || 1 });
+    const scheduled = !!selected && (!selected.stage || selected.stage === "scheduled");
+    const checkInCard = !!selected && ((scheduled && now >= (selected.check_in_opens_at ?? selected.scheduled_at - 300_000)) || !!selected.can_enter_late);
+    const attendanceCard = scheduled && !checkInCard;
+    const hostStartCard = scheduled && checkInCard && !!settings?.can_edit;
+    const knockoutStage = selected?.bracket?.find(match => selected.assignment && match.table_code === selected.assignment.table_code)?.stage
+        ?? (selected?.bracket?.some(match => match.stage === "final" && match.table_code) ? "final" : "semifinal");
+    const tournamentCardTitle = attendanceCard ? t("groups.tournaments.yourResponse")
+        : hostStartCard ? t("groups.tournaments.start") : checkInCard ? t(selected?.checked_in ? "groups.tournaments.waitingHost" : "groups.tournaments.checkInTitle") : selected?.stage === "qualification" ? roundLabel
+        : selected?.stage === "knockout" ? t(`groups.tournaments.historyStages.${knockoutStage}`)
+        : t(`groups.tournaments.${selected?.stage === "draft" ? "partnerDraft" : selected?.stage === "knockout" ? "knockout" : selected?.stage === "completed" ? "completed" : selected?.stage === "interrupted" ? "interrupted" : "tournament"}`);
+    const tournamentCardMessage = attendanceCard ? t(selected?.attendance_response ? "groups.tournaments.attendanceResponse" : "groups.tournaments.attendanceChoose", {
+        response: selected?.attendance_response ? t(`groups.tournaments.response.${selected.attendance_response}`) : "",
+    }) : checkInCard ? t("groups.tournaments.checkedInCount", { count: selected?.checked_in_count ?? 0 })
+        : selected?.draft_prompt ? selected.draft_prompt.decision === "ready"
+            ? t("table.actionCard.selectedNextMessage", { time: draftTime, name: groupMembers.find(member => member.account_id === selected.draft_prompt?.captain)?.username ?? groupMembers.find(member => member.account_id === selected.draft_prompt?.captain)?.name ?? "" })
+            : t("table.actionCard.choosePartnerMessage", { time: draftTime })
+        : selected?.assignment ? t(selected.assignment.backup ? "groups.tournaments.cardBackup" : "groups.tournaments.cardAssigned")
+        : selected?.stage === "qualification" ? t(selected.is_participant ? selected.round_role === "bye" ? "groups.tournaments.cardBye" : "table.postGame.waitingPlayers" : "groups.tournaments.cardWatch")
+        : selected?.stage === "draft" ? t("groups.tournaments.cardDraftWait")
+        : selected?.stage === "knockout" ? t("groups.tournaments.cardWatch")
+        : selected?.stage === "completed" || selected?.stage === "interrupted" ? t("groups.tournaments.cardResults")
+        : selected && selected.scheduled_at > now ? countdown(selected.scheduled_at) : t("groups.tournaments.awaitingAdmin");
+    const cardRequest = async (event: string, payload: Record<string, unknown>) => {
+        if (cardPending || !selected) return;
+        setCardPending(true);
+        try { const result = await request<{ tournament: Tournament }>(event, { tournament_id: selected.id, ...payload }); setSelected(result.tournament); }
+        catch { setError(t("table.postGame.saveError")); }
+        finally { setCardPending(false); }
+    };
+    const cardAction = (key: string, label: string, Icon: TableAction["Icon"], onClick: () => void, green = false): TableAction =>
+        ({ key, label, Icon, onClick, green, tonal: !green, disabled: draftExpired, pending: cardPending });
+    const tournamentActions: TableAction[] = attendanceCard ? (["yes", "maybe", "no"] as const).map(response => ({
+        key: response, label: t(`groups.tournaments.response.${response}`),
+        Icon: response === "yes" ? Check : response === "maybe" ? CircleHelp : X,
+        selected: selected?.attendance_response === response,
+        tonal: selected?.attendance_response !== response, green: response === "yes" && selected?.attendance_response === response,
+        disabled: savingIntent, pending: savingIntent && selected?.attendance_response === response,
+        onClick: () => void saveIntent(response),
+    })) : checkInCard ? [
+        ...(!selected?.checked_in ? [cardAction("check-in", t("groups.tournaments.checkInAction"), Check,
+            () => void cardRequest("tournament:check_in", { accepted: true }), true)] : []),
+        ...(hostStartCard ? [{ ...cardAction("start", t("groups.tournaments.start"), ArrowRight, () => void start()),
+            disabled: !selected || selected.scheduled_at > now || (selected.checked_in_count ?? 0) < 4 || deleting || starting }]
+            : selected?.checked_in ? [{ ...cardAction("waiting-host", t("groups.tournaments.waitingHost"), Check, () => {}), disabled: true }] : []),
+    ] : selected?.draft_prompt ? selected.draft_prompt.decision === "partner_choice" ? [
+        { ...cardAction("choose", t("table.queue.choosePlayer"), UserRoundPlus, () => setDraftChooser(draftOffer)), disabled: draftExpired },
+        { ...cardAction("shuffle", t("table.actionCard.random"), Shuffle, () => void cardRequest("tournament:draft", { slot: selected.draft_prompt?.slot, player: "__random__" })), disabled: draftExpired },
+    ] : [
+        cardAction("decline", t("table.actionCard.no"), X, () => void cardRequest("tournament:draft", { slot: selected.draft_prompt?.slot, accepted: false })),
+        cardAction("confirm", t("table.readiness.ready"), Check, () => void cardRequest("tournament:draft", { slot: selected.draft_prompt?.slot, accepted: true }), true),
+    ] : selected?.assignment ? [cardAction("enter", t("groups.tournaments.cardEnter"), ArrowRight, () => {
+        setCardPending(true); enterTable(selected.assignment!.table_code, () => setCardPending(false));
+    })] : selected && (!selected.stage || selected.stage === "scheduled") && !selected.readiness_deadline && settings?.can_edit && selected.scheduled_at <= now ? [
+        cardAction("start", t("groups.tournaments.start"), Check, () => void start(), true),
+    ] : [{ ...cardAction("waiting", selected?.stage === "completed" ? t("groups.tournaments.completed") : selected?.stage === "interrupted" ? t("groups.tournaments.interrupted") : selected?.stage === "qualification" || selected?.stage === "knockout"
+        ? t("table.actionCard.watch") : t("table.readiness.ready"),
+        selected?.stage === "qualification" || selected?.stage === "knockout" ? Eye : Check, () => {}), disabled: true }];
     const [standingPage, setStandingPage] = useState(1);
     const standings = (selected?.standings ?? []).map(row => ({
         ...row, username: groupMembers.find(member => member.account_id === row.account_id)?.username ?? row.account_id,
     }));
     standings.sort((a, b) => b.games_won - a.games_won
-        || (b.points_per_game ?? -1) - (a.points_per_game ?? -1)
+        || (b.point_differential_per_game ?? -Infinity) - (a.point_differential_per_game ?? -Infinity)
         || b.win_percentage - a.win_percentage);
     const standingPages = Math.max(1, Math.ceil(standings.length / LEADERBOARD_PAGE_SIZE));
     const page = Math.min(standingPage, standingPages);
@@ -375,31 +429,13 @@ export default function GroupTournaments({ groupId, groupUrl, groupName, groupMe
                 <TableIdentityBadge groupName={groupName} compact />
             </div>
             <p className="mb-3 px-1 text-black/55 dark:text-white/55">{formatTime(selected.scheduled_at)}</p>
-            <div className="mb-5 px-1">
-                {selected.scheduled_at > now || !settings?.can_edit || selected.readiness_deadline || (selected.stage && selected.stage !== "scheduled") ? <Badge
-                    colors={{ bg: "bg-black/5 dark:bg-white/10", text: "text-black/65 dark:text-white/65" }}
-                    className="min-h-9 !rounded-full !px-3 !py-2 !text-sm font-medium !whitespace-normal">
-                    {selected.stage === "draft" ? t("groups.tournaments.partnerDraft")
-                        : selected.stage === "knockout" ? t("groups.tournaments.knockout")
-                        : selected.stage === "completed" ? t("groups.tournaments.completed")
-                        : selected.stage === "interrupted" ? t("groups.tournaments.interrupted")
-                        : selected.stage === "qualification" ? roundLabel
-                        : selected.readiness_deadline ? t("table.queue.waitingChallengers")
-                        : selected.scheduled_at > now ? countdown(selected.scheduled_at) : t("groups.tournaments.awaitingAdmin")}
-                </Badge> : <Button type="button" inline rounded tonal disabled={starting || deleting} onClick={start} className="h-9 !px-3 !text-sm">
-                    {t("groups.tournaments.start")}
-                </Button>}
-            </div>
-            {selected.readiness_id && selected.readiness_deadline && selected.awaiting_response && <PostGameDialog
-                selfId="self" promptContext={roundLabel}
-                transition={{ id: selected.readiness_id, phase: "challenger_checks", seating_blocked: true,
-                    previous_seats: [], previous_teams: [], winners: [], proposed_seats: [],
-                    players: { self: { decision: "ready", deadline: selected.readiness_deadline / 1000, team_preference: null } } }}
-                onRespond={(attempt, response, done) => {
-                    request<{ tournament: Tournament }>("tournament:ready", {
-                        tournament_id: selected.id, attempt, accepted: "keep_playing" in response && response.keep_playing,
-                    }).then(result => { setSelected(result.tournament); done(true); }, () => done(false));
-                }} />}
+            <TableActionCard title={tournamentCardTitle} message={tournamentCardMessage} actions={tournamentActions} pending={cardPending || starting || savingIntent} />
+            {!!selected.tables?.length && <section className="my-5" aria-label={t("navigation.tables")}>
+                <h2 className="mb-2 px-1 text-xl font-semibold">{t("navigation.tables")}</h2>
+                <TableCards horizontal tables={[...selected.tables].reverse().map(table => ({ ...table, group_id: groupId }))} getKey={table => table.instance_id}
+                    isClosing={() => false} onClosed={() => {}} onEnter={table => enterTable(table.table_code)}
+                    showCreate={false} creating={false} onCreate={() => {}} createLabel="" />
+            </section>}
             {!!selected.bracket?.length && <section className="mb-5">
                 <h2 className="mb-2 px-1 text-xl font-semibold">{t("groups.tournaments.playoffs")}</h2>
                 <div className="grid gap-3">
@@ -458,14 +494,14 @@ export default function GroupTournaments({ groupId, groupUrl, groupName, groupMe
                 <GroupHistoryPreview tournament showRatings={false} data={historyPages[historyKey]} loading={historyLoading} onPageChange={setHistoryPage} />
             </div>}
             {activityView === "standings" && standings.length > 0 && <section className="mb-5" aria-label={t("leaderboard.title")}>
-                <LeaderboardContent embedded minimumGames={0} sort="games_won" metric="pointsPerGame" page={page}
+                <LeaderboardContent embedded minimumGames={0} sort="games_won" metric="pointDifferentialPerGame" page={page}
                     totalPages={standingPages} hasMore={page < standingPages}
                     entries={standings.slice((page - 1) * LEADERBOARD_PAGE_SIZE, page * LEADERBOARD_PAGE_SIZE)}
                     onPrevious={() => setStandingPage(page - 1)} onNext={() => setStandingPage(page + 1)} />
             </section>}
-            {selected.draft_prompt && <PostGameDialog
-                selfId="self" promptContext={t("groups.tournaments.partnerDraft")}
-                memberNames={Object.fromEntries(groupMembers.map(member => [member.account_id, member.name]))}
+            {draftChooser === draftOffer && draftOffer && selected.draft_prompt?.decision === "partner_choice" && <PostGameDialog
+                selfId="self" showRandomChoice={false} onCloseChooser={() => setDraftChooser(null)} promptContext={t("groups.tournaments.partnerDraft")}
+                memberNames={Object.fromEntries(groupMembers.map(member => [member.account_id, member.username ? `@${member.username}` : member.name]))}
                 transition={{ id: String(selected.draft_prompt.deadline), phase: "partner_selection", seating_blocked: true,
                     previous_seats: [], previous_teams: [], winners: [], proposed_seats: [],
                     selection_candidates: selected.draft_prompt.candidates,
@@ -475,41 +511,9 @@ export default function GroupTournaments({ groupId, groupUrl, groupName, groupMe
                         tournament_id: selected.id, slot: selected.draft_prompt?.slot,
                         player: "selected_player" in response ? response.selected_player : undefined,
                         accepted: "keep_playing" in response && response.keep_playing,
-                    }).then(result => { setSelected(result.tournament); done(true); }, () => done(false));
+                    }).then(result => { setSelected(result.tournament); setDraftChooser(null); done(true); }, () => done(false));
                 }} />}
-            {selected.can_enter_late && <Button type="button" inline rounded tonal disabled={starting} onClick={joinLate}>
-                {t("table.queue.join")}
-            </Button>}
-            {(selected.stage === "qualification" || selected.stage === "knockout") && <>
-                {selected.assignment && selected.assignment.id !== dismissedAssignment && selected.assignment.deadline > now && <PostGameDialog
-                    selfId="self" promptContext={roundLabel}
-                    transition={{ id: selected.assignment.id, phase: "challenger_checks", seating_blocked: true,
-                        previous_seats: [], previous_teams: [], winners: [], proposed_seats: [],
-                        players: { self: { decision: "ready", deadline: selected.assignment.deadline / 1000, team_preference: null } } }}
-                    onRespond={(id, response, done) => {
-                        if ("keep_playing" in response && response.keep_playing && selected.assignment) {
-                            enterTable(selected.assignment.table_code, done);
-                        } else { setDismissedAssignment(id); done(true); }
-                    }} />}
-                {selected.stage === "qualification" && <TableCards tables={(selected.tables ?? []).map(table => ({ ...table, group_id: groupId }))} getKey={table => table.instance_id}
-                    isClosing={() => false} onClosed={() => {}} onEnter={table => enterTable(table.table_code)}
-                    showCreate={false} creating={false} onCreate={() => {}} createLabel="" />}
-            </>}
             {(!selected.stage || selected.stage === "scheduled") && <>
-                <section className="mb-6" aria-label={t("groups.tournaments.yourResponse")}>
-                    <div className="mb-2 flex min-h-5 items-center justify-between gap-2 px-1 text-sm text-black/55 dark:text-white/55">
-                        <span>{t("groups.tournaments.yourResponse")}</span>
-                        <span role="status" className="flex items-center gap-2">
-                            {savingIntent && <><Preloader className="h-4 w-4" />{t("groups.tournaments.savingResponse")}</>}
-                        </span>
-                    </div>
-                    <Segmented strong rounded className="w-full" role="group" aria-busy={savingIntent} aria-label={t("groups.tournaments.yourResponse")}>
-                        {(["yes", "maybe", "no"] as const).map(response => <SegmentedButton key={response}
-                            type="button" active={selected.attendance_response === response}
-                            aria-pressed={selected.attendance_response === response} disabled={savingIntent}
-                            onClick={() => saveIntent(response)}>{t(`groups.tournaments.response.${response}`)}</SegmentedButton>)}
-                    </Segmented>
-                </section>
                 <div className="flex justify-center">
                     <InviteButton onInvite={handleInvite} inviteCopied={inviteCopied} />
                 </div>

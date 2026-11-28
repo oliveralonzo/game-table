@@ -42,10 +42,10 @@ class GroupTableService(TableSessionService):
         self._group_public_ids[table.instance_id] = getattr(group, 'public_id', None)
         return self.table_preview(table)
 
-    def create_tournament_table(self, tournament, assignment):
+    def create_tournament_table(self, tournament, assignment, *, table_code=None):
         rules = self._settings_provider.parse_settings(tournament['rules']) if self._settings_provider else None
         table = self._registry.create_empty(
-            group_id=tournament['group_id'], code_factory=self._code_factory, rules=rules,
+            group_id=tournament['group_id'], code_factory=(lambda: table_code) if table_code else self._code_factory, rules=rules,
             tournament_id=tournament['id'], tournament_seats=assignment.seats)
         table.group_name = tournament.get('group_name')
         self._group_public_ids[table.instance_id] = tournament.get('group_public_id')
@@ -57,8 +57,8 @@ class GroupTableService(TableSessionService):
                    account_id: str | None = None, account_username: str | None = None,
                    creator_identity: str | None = None):
         table = self._get_table(table_code)
-        if getattr(table, 'tournament_assignment_closed', False):
-            raise ValueError('This tournament assignment has closed.')
+        if getattr(table, 'tournament_table_retired', False):
+            raise ValueError('Table does not exist.')
         if member_id in self._member_to_table:
             raise ValueError("Member already belongs to a table.")
         # Resolve the joining account once, outside the registry lock. Guests
@@ -76,7 +76,7 @@ class GroupTableService(TableSessionService):
                                               account_username, creator_identity)
                 if is_member:
                     self._group_member_ids.add(member_id)
-                if table.tournament_id and account_id in table.tournament_seats and (
+                if table.tournament_id and not getattr(table, 'tournament_assignment_closed', False) and account_id in table.tournament_seats and (
                         getattr(table, 'tournament_stage', None) != 'knockout'
                         or getattr(table, 'tournament_keep_seats', False)):
                     seat = table.tournament_seats.index(account_id)
@@ -106,11 +106,22 @@ class GroupTableService(TableSessionService):
             self._last_activity.pop(table_code, None)
             self._group_public_ids.pop(table.instance_id, None)
 
+    def retire_tournament_table(self, table):
+        if not table.tournament_id:
+            raise ValueError('Only tournament tables may be retired.')
+        table.tournament_table_retired = True
+        table.tournament_assignment_closed = True
+        table.start_readiness.clear()
+        if not table.members:
+            self._tables.pop(table.table_code, None)
+            self._last_activity.pop(table.table_code, None)
+            self._group_public_ids.pop(table.instance_id, None)
+
     def leave_table(self, member_id: str) -> None:
         code, table = self._get_table_for_member(member_id)
         table.remove_member(member_id)
         self._remove_member_identity(member_id)
-        if not table.members and not table.tournament_id:
+        if not table.members and (not table.tournament_id or getattr(table, 'tournament_table_retired', False)):
             self._tables.pop(code, None)
             self._last_activity.pop(code, None)
             self._group_public_ids.pop(table.instance_id, None)
@@ -183,6 +194,8 @@ class GroupTableService(TableSessionService):
                                         if self._sessions else key in self._group_member_ids)]
         if view['group_member_ids']:
             view['tournament_id'] = table.tournament_id
+            view['tournament_table_retired'] = getattr(table, 'tournament_table_retired', False)
+            view['tournament_progress'] = getattr(table, 'tournament_progress', None)
             if table.tournament_id:
                 view['tournament_seat_options'] = {
                     member_id: table.tournament_seat_options(member_id)
@@ -202,6 +215,8 @@ class GroupTableService(TableSessionService):
     def prepare_game_start(self, member_id: str):
         table = self._require_group_member(member_id)
         group = self._groups.get_group(table.members[member_id].account_id, table.group_id)
+        if table.tournament_id and getattr(table, 'tournament_assignment_closed', False):
+            raise ValueError('This tournament assignment has closed.')
         if table.tournament_id and getattr(table, 'tournament_game_started', False):
             raise ValueError('The tournament game has already started.')
         if table.tournament_id and (member_id not in [seat.member_id for seat in table.seats] or not all(seat.member_id for seat in table.seats)):

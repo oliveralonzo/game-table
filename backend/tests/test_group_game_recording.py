@@ -169,7 +169,7 @@ def test_only_members_start_and_completed_games_can_be_restarted():
         s.service.respond_post_game(player, transition_id, team_preference='same_team')
     for player in ('m1', 'm3'):
         s.service.respond_post_game(player, transition_id, keep_playing=True)
-    next_id = s.service.start_game_for_table('m0')
+    next_id = s.tables.get_table('CODE-1234').active_game_id
     assert next_id != id
     assert len(s.repo.games) == 1
     assert s.games.removed == [id]

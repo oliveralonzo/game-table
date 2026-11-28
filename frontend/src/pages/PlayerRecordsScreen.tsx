@@ -83,8 +83,9 @@ export default function PlayerRecordsScreen({
     const { getAuthToken: getToken, authUserId } = useAuthSession();
     const { listPlayerRecords, emit } = useTableSocket();
     const recordsScope = groupId ? JSON.stringify([authUserId, groupId, season, accountId]) : accountId;
+    const opponentsFirst = Boolean(groupId);
     const [relationship, setRelationship] = useState<Relationship>(
-        availability.teammates ? "teammates" : "opponents"
+        availability.opponents && (opponentsFirst || !availability.teammates) ? "opponents" : "teammates"
     );
     const [sort, setSort] = useState<Sort>("win_percentage");
     const [page, setPage] = useState(1);
@@ -156,12 +157,11 @@ export default function PlayerRecordsScreen({
     return (
         <div className="grid min-w-0 max-w-full gap-4">
             <Segmented strong rounded className="w-full" aria-label={t("account.playerRecords.relationshipLabel")}>
-                <SegmentedButton type="button" active={relationship === "teammates"} disabled={!availability.teammates} onClick={() => changeRelationship("teammates")}>
-                    {t("account.playerRecords.teammates")}
-                </SegmentedButton>
-                <SegmentedButton type="button" active={relationship === "opponents"} disabled={!availability.opponents} onClick={() => changeRelationship("opponents")}>
-                    {t("account.playerRecords.opponents")}
-                </SegmentedButton>
+                {(opponentsFirst ? (["opponents", "teammates"] as const) : (["teammates", "opponents"] as const)).map(option => (
+                    <SegmentedButton key={option} type="button" active={relationship === option} disabled={!availability[option]} onClick={() => changeRelationship(option)}>
+                        {t(`account.playerRecords.${option}`)}
+                    </SegmentedButton>
+                ))}
             </Segmented>
 
             <div className="grid w-[15rem] max-w-full gap-1">

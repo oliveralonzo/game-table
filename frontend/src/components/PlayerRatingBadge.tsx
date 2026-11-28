@@ -39,7 +39,7 @@ export default function PlayerRatingBadge({ rating, reliability, username, refre
             });
     };
     return <>
-        <button type="button" className={`${className} flex-col !gap-0.5`} aria-haspopup="dialog" aria-busy={refreshing || undefined}
+        <button type="button" className={`${className} flex-col !gap-0.5 cursor-pointer rounded-sm transition-colors hover:text-primary hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary`} aria-haspopup="dialog" aria-busy={refreshing || undefined}
             aria-label={`${t("table.label.playerRating", { rating: label })}, ${t("table.label.ratingConfidence")} ${reliability}%`}
             onClick={event => { event.stopPropagation(); openDetails(); }}>
             <span className="inline-flex items-center gap-1">

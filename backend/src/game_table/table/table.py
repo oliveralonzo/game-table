@@ -108,6 +108,8 @@ class Table(Generic[RulesT]):
         self.end_game_confirmation = None
         self._player_queue = PlayerQueue()
         self.start_game_confirmation = None
+        self.start_readiness = {}
+        self.readiness_lineup = ()
         self.start_game_requester = None
         self._post_game_transition: PostGameTransition | None = None
         self._post_game_transition_id: str | None = None
@@ -385,6 +387,10 @@ class Table(Generic[RulesT]):
         old_member = self._members[old_member_id]
         if old_member.account_id != account_id:
             raise ValueError("Member does not represent account.")
+        if old_member_id in self.start_readiness:
+            self.start_readiness[new_member_id] = self.start_readiness.pop(old_member_id)
+        self.readiness_lineup = tuple(new_member_id if member == old_member_id else member
+                                      for member in self.readiness_lineup)
         if old_member_id in self.unseat_confirmations:
             self.unseat_confirmations[new_member_id] = self.unseat_confirmations.pop(old_member_id)
         if old_member_id in self.unseat_cooldowns:
@@ -588,6 +594,8 @@ class Table(Generic[RulesT]):
     def tournament_seat_options(self, member_id: str) -> tuple[int, ...] | None:
         if not self.tournament_id:
             return None
+        if getattr(self, 'tournament_assignment_closed', False):
+            return ()
         account = self._members[member_id].account_id
         if account not in self.tournament_seats:
             return ()
@@ -681,6 +689,10 @@ class Table(Generic[RulesT]):
         self._previous_seating_sequences[identity] = seat.seating_sequence
         self._player_queue.leave(member_id)
         self._post_game_ready_lineup = None
+        if self.tournament_id:
+            self.start_readiness.pop(member_id, None)
+        else:
+            self.start_readiness.clear()
         seat.member_id = member_id
         seat.selection_method = selection_method
         if random_requested:
@@ -772,6 +784,7 @@ class Table(Generic[RulesT]):
             self._game_changed_seats.add(seat_index)
 
         self._post_game_ready_lineup = None
+        self.start_readiness.clear()
         seat.member_id = None
         seat.selection_method = None
 
@@ -808,6 +821,16 @@ class Table(Generic[RulesT]):
         """Shared state invariant after the application service authorizes the actor."""
         self._ensure_state(TableState.OPEN, "Rules can only be updated while table is open.")
         self._pending_rules = rules
+
+    def get_start_readiness(self, now):
+        lineup = tuple(seat.member_id for seat in self.seats)
+        if ((not self.tournament_id and (lineup != self.readiness_lineup or not all(lineup)))
+                or self.active_game_id is not None or self.state.value != 'open'):
+            self.start_readiness.clear()
+        self.readiness_lineup = lineup
+        self.start_readiness = {member: deadline for member, deadline in self.start_readiness.items()
+                                if member in lineup and deadline > now}
+        return dict(self.start_readiness)
 
     def prepare_game_start(self) -> int:
         """

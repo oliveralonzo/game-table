@@ -134,7 +134,7 @@ def test_table_queue_consumer_keeps_unused_entries_across_games():
         s.service.respond_post_game(p, id, keep_playing=True)
     assert s.tables.get_table_view('T')['seats'] == ['a', 'x', 'c', 'y']
     assert s.tables.get_table_view('T')['queue'] == ['z']
-    s.service.start_game_for_table('a')
+    assert s.table.active_game_id is not None
     assert s.table.get_queue() == ['z']
 
 
@@ -204,7 +204,7 @@ def test_new_challengers_wait_until_post_game_seats_are_filled():
     accept(s, id, 'a'); accept(s, id, 'c'); accept(s, id, 'b'); accept(s, id, 'd')
     s.service.set_queue_membership('viewer', queued=True)
     assert s.table.get_queue() == ['viewer']
-    s.service.start_game_for_table('a')
+    assert s.table.active_game_id is not None
     assert s.table.get_queue() == ['viewer']
 
 

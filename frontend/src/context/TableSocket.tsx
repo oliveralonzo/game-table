@@ -259,13 +259,14 @@ type TableSocketAPI = {
     transferHost: (member_id: string) => void;
     addSeat: () => void;
     removeSeat: () => void;
-    assignSeat: (seat_index: number, selection_method?: "manual" | "random") => void;
+    assignSeat: (seat_index: number, selection_method?: "manual" | "random", onResult?: (saved: boolean, message?: string) => void) => void;
     unassignSeat: (seat_index: number, onError?: SocketErrorHandler) => void;
     resetSeating: () => void;
     updateGameSettings: (settings: unknown) => void;
     startGameForTable: (
         onError?: (message: string) => void,
-        onSuccess?: (gameId: string) => void
+        onSuccess?: (gameId: string) => void,
+        onResult?: (saved: boolean, message?: string) => void
     ) => void;
     respondUnseat: (confirmationId: string, yes: boolean, onResult: (saved: boolean) => void) => void;
     respondGameEnd: (confirmationId: string, yes: boolean, onResult: (saved: boolean) => void) => void;
@@ -519,13 +520,13 @@ export function TableSocketProvider({ children }: { children: ReactNode }) {
             dispatch({ type: "SET_SELF_MEMBER_ID", payload: null });
         });
 
-        socket.on("table:removed", (data: { table_code: string }) => {
+        socket.on("table:removed", (data: { table_code: string; return_url?: string }) => {
             if (activeTableRef.current !== data.table_code) return;
             clearChatStorage(data.table_code);
 
             dispatch({
                 type: "SET_LAST_TABLE_EVENT",
-                payload: { type: "removed", table_code: data.table_code, group_id: activeGroupRef.current ?? null, group_member: activeGroupMemberRef.current },
+                payload: { type: "removed", table_code: data.table_code, return_url: data.return_url, group_id: activeGroupRef.current ?? null, group_member: activeGroupMemberRef.current },
             });
 
             dispatch({ type: "CLEAR_TABLE_VIEW" });
@@ -852,8 +853,16 @@ export function TableSocketProvider({ children }: { children: ReactNode }) {
         emit("table:remove_seat");
     }
 
-    function assignSeat(seat_index: number, selection_method: "manual" | "random" = "manual") {
-        emit("table:assign_seat", { seat_index, selection_method });
+    function assignSeat(seat_index: number, selection_method: "manual" | "random" = "manual",
+                        onResult?: (saved: boolean, message?: string) => void) {
+        const socket = socketRef.current;
+        if (!socket?.connected) { onResult?.(false); return; }
+        socket.timeout(8000).emit("table:assign_seat", { seat_index, selection_method },
+            (error: Error | null, response?: { assigned?: boolean } | BackendErrorAck) => {
+                if (error || !response) { onResult?.(false); return; }
+                if ("error" in response) onResult?.(false, response.message);
+                else onResult?.(response.assigned === true);
+            });
     }
 
     function resetSeating() {
@@ -872,23 +881,22 @@ export function TableSocketProvider({ children }: { children: ReactNode }) {
 
     function startGameForTable(
         onError?: (message: string) => void,
-        onSuccess?: (gameId: string) => void
+        onSuccess?: (gameId: string) => void,
+        onResult?: (saved: boolean, message?: string) => void
     ) {
-        emit(
-            "table:start_game",
-            {},
-            (response: StartGameAck) => {
-                console.log("game:start ack", response);
-                if ("error" in response && onError) {
-                    onError(response.message);
+        const socket = socketRef.current;
+        if (!socket?.connected) { onResult?.(false); return; }
+        socket.timeout(8000).emit("table:start_game", {},
+            (error: Error | null, response?: StartGameAck) => {
+                if (error || !response) { onResult?.(false); return; }
+                if ("error" in response) {
+                    if (onResult) onResult(false, response.message);
+                    else onError?.(response.message);
                     return;
                 }
-
-                if ("started" in response) {
-                    onSuccess?.(response.game_id);
-                }
-            }
-        );
+                onResult?.(true);
+                if ("started" in response) onSuccess?.(response.game_id);
+            });
     }
 
     function respondUnseat(confirmationId: string, yes: boolean, onResult: (saved: boolean) => void) {

@@ -98,7 +98,7 @@ def test_mix_it_up_applies_seats_then_next_start_clears_transition():
     assert seats.index('a') % 2 != seats.index('c') % 2
     s.service.expire_post_game_for_table('T')
     assert s.tables.get_table_view('T')['seats'] == seats
-    assert s.service.start_game_for_table('a') == 'next-game'
+    assert s.table.active_game_id == 'next-game'
     assert s.tables.get_table_view('T')['post_game_transition'] is None
 
 
@@ -247,25 +247,46 @@ def test_rejected_account_replacement_does_not_transfer_offer():
     assert 'a' in view['players'] and 'imposter' not in view['players']
 
 
-@pytest.mark.parametrize('change', [None, 'replacement', 'leave_and_reseat'])
-def test_start_after_handoff_reuses_readiness_only_for_unchanged_lineup(change):
+def test_keep_playing_confirmation_starts_the_next_game_without_readiness_again():
     s = setup()
     offer = close(s)
     with pytest.raises(ValueError, match='blocked'):
         s.service.request_game_start('a')
-    for player in ('a', 'b', 'c', 'd'):
+    for player in ('a', 'b', 'c'):
         accept(s, offer, player)
-
-    if change:
-        s.table.unassign_seat(1)
-        s.table.assign_seat('viewer' if change == 'replacement' else 'b', 1)
-        assert s.service.request_game_start('a') is None
-        assert s.table.start_game_confirmation.status == 'pending'
         assert s.table.active_game_id is None
-    else:
-        assert s.service.request_game_start('a') == 'next-game'
-        assert s.table.active_game_id == 'next-game'
-        assert s.table.start_game_confirmation is None
-        s.table.release_game()
-        assert s.service.request_game_start('a') is None
-        assert s.table.start_game_confirmation.status == 'pending'
+    accept(s, offer, 'd')
+    assert s.table.active_game_id == 'next-game'
+    assert s.table.post_game_transition is None
+    assert s.table.start_readiness == {}
+    s.service.expire_post_game_for_table('T')
+    assert s.table.active_game_id == 'next-game'
+
+
+def test_readiness_expires_independently_and_can_be_cancelled():
+    s = setup()
+    s.table.release_game()
+    s.service.request_game_start('a')
+    assert s.table.start_readiness == {'a': 60}
+    s.now[0] = 20
+    s.service.request_game_start('b')
+    assert s.table.start_readiness == {'a': 60, 'b': 80}
+    s.service.request_game_start('b')
+    assert s.table.start_readiness == {'a': 60}
+    s.now[0] = 61
+    for player in ('b', 'c', 'd'):
+        assert s.service.request_game_start(player) is None
+    assert s.table.active_game_id is None
+    assert s.service.request_game_start('a') == 'next-game'
+
+
+def test_seat_changes_clear_readiness_and_spectators_cannot_confirm():
+    s = setup()
+    s.table.release_game()
+    s.service.request_game_start('a')
+    with pytest.raises(PermissionError):
+        s.service.request_game_start('viewer')
+    s.table.unassign_seat(1)
+    s.table.assign_seat('b', 1)
+    assert s.table.start_readiness == {}
+    assert s.service.request_game_start('a') is None

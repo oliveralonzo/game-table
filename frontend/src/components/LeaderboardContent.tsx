@@ -25,7 +25,7 @@ export type LeaderboardEntry = {
     usernames?: string[];
     games_played: number;
     games_won: number;
-    points_per_game?: number | null;
+    point_differential_per_game?: number | null;
     win_percentage: number;
     win_streak: number;
     head_to_head?: { ahead: number; tied: number; behind: number };
@@ -49,7 +49,7 @@ type Props = {
     minimumGames?: number;
     onBack?: () => void;
     onPlayerOpen?: (player: LeaderboardEntry) => void;
-    metric?: "winPercentage" | "pointsPerGame";
+    metric?: "winPercentage" | "pointDifferentialPerGame";
     onSortChange?: (sort: LeaderboardSort) => void;
     onPrevious: () => void;
     onNext: () => void;
@@ -62,7 +62,7 @@ function formatWinPercentage(value: number): string {
 
 export default function LeaderboardContent({ entries, groupId, sort, page, hasMore, totalPages, isLoading = false, status = null, embedded = false, controls, participantColumnLabel, showHeadToHead = false, onHeadToHeadSort, ranks, minimumGames = MIN_WIN_PERCENTAGE_GAMES, onBack, onPlayerOpen, metric = "winPercentage", onSortChange, onPrevious, onNext }: Props) {
     const { t, i18n } = useTranslation();
-    const pointsFormat = new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 1 });
+    const differentialFormat = new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 1, signDisplay: "exceptZero" });
     const showRatings = useGroupRatingVisibility(groupId);
     const ratings = usePlayerRatings(entries.flatMap(entry => entry.usernames ?? [entry.username]), showRatings);
     const canGoBack = page > 1 && !isLoading;
@@ -165,8 +165,9 @@ export default function LeaderboardContent({ entries, groupId, sort, page, hasMo
                             {showHeadToHead && <TableCell header scope="col" className="w-px whitespace-nowrap !px-2 text-right">
                                     {t("leaderboard.column.headToHead")}
                                 </TableCell>}
-                                {metric === "pointsPerGame" && <TableCell header scope="col" className="w-px whitespace-nowrap !pl-2 !pr-3 text-right">
-                                    {t("groups.tournaments.pointsPerGame")}
+                                {metric === "pointDifferentialPerGame" && <TableCell header scope="col" className="w-px whitespace-nowrap !pl-2 !pr-3 text-right"
+                                    title={t("groups.tournaments.pointDifferentialPerGame")} aria-label={t("groups.tournaments.pointDifferentialPerGame")}>
+                                    +/−
                                 </TableCell>}
                             </TableRow>
                         </TableHead>
@@ -218,8 +219,8 @@ export default function LeaderboardContent({ entries, groupId, sort, page, hasMo
                             {showHeadToHead && <TableCell className="w-px whitespace-nowrap !px-2 text-right font-normal tabular-nums text-black/70 dark:text-white/70">
                                         {entry.head_to_head && opponentCount(entry.head_to_head) > 0 ? `${entry.head_to_head.ahead}/${opponentCount(entry.head_to_head)}` : "—"}
                                     </TableCell>}
-                                {metric === "pointsPerGame" && <TableCell className="whitespace-nowrap !pl-2 !pr-3 text-right font-normal tabular-nums text-black/70 dark:text-white/70">
-                                    {entry.points_per_game == null ? "—" : pointsFormat.format(entry.points_per_game)}
+                                {metric === "pointDifferentialPerGame" && <TableCell className="whitespace-nowrap !pl-2 !pr-3 text-right font-normal tabular-nums text-black/70 dark:text-white/70">
+                                    {entry.point_differential_per_game == null ? "—" : differentialFormat.format(entry.point_differential_per_game)}
                                 </TableCell>}
                             </TableRow>
                             ))}

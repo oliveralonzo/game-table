@@ -40,39 +40,23 @@ class GameTableService:
     def request_game_start(self, member_id) -> str | None:
         code = self._table_service.get_table_code_for_member(member_id)
         table = self._table_service.get_table(code)
-        if table.tournament_id:
-            raise ValueError('Tournament games start automatically.')
-        self._table_service.prepare_game_start(member_id)
-        if table.has_post_game_ready_lineup:
-            return self.start_game_for_table(member_id)
-        players = tuple(seat.member_id for seat in table.seats if seat.member_id)
-        existing = table.start_game_confirmation
-        if existing:
-            existing.expire(self._clock_ms() / 1000)
-            if existing.status == 'pending' and tuple(existing.responses) == players:
-                return
-        table.start_game_confirmation = EndGameConfirmation(
-            None, players, now=self._clock_ms() / 1000,
-            response_seconds=self._post_game_response_seconds, require_response=True)
-        table.start_game_requester = member_id
+        table.prepare_game_start()
+        lineup = tuple(seat.member_id for seat in table.seats)
+        if member_id not in lineup:
+            raise PermissionError('Only seated players may confirm readiness.')
+        now = self._clock_ms() / 1000
+        table.get_start_readiness(now)
+        if member_id in table.start_readiness:
+            del table.start_readiness[member_id]
+            return
+        table.start_readiness[member_id] = now + 60
+        if all(member in table.start_readiness for member in lineup):
+            game_id = self.start_game_for_table(member_id)
+            table.start_readiness.clear()
+            return game_id
 
     def respond_game_start(self, member_id, confirmation_id, ready):
-        code = self._table_service.get_table_code_for_member(member_id)
-        table = self._table_service.get_table(code)
-        confirmation = table.start_game_confirmation
-        if confirmation is None or confirmation.id != confirmation_id:
-            raise ValueError('Start confirmation is no longer current.')
-        if tuple(confirmation.responses) != tuple(seat.member_id for seat in table.seats if seat.member_id):
-            confirmation.status = 'cancelled'
-            raise ValueError('Seating changed during the readiness check.')
-        confirmation.respond(member_id, ready, now=self._clock_ms() / 1000)
-        if confirmation.status == 'approved':
-            try:
-                self.start_game_for_table(table.start_game_requester)
-            except Exception:
-                confirmation.status = 'cancelled'
-                raise
-            table.start_game_confirmation = None
+        raise ValueError('Use the table readiness button to start a game.')
 
     def start_game_for_table(self, member_id: str) -> str:
         table_code = self._table_service.get_table_code_for_member(member_id)
@@ -103,6 +87,11 @@ class GameTableService:
             self._game_service.remove_game(game_id)
             raise
 
+        if table.tournament_id:
+            table.tournament_game_players = tuple(
+                (table.members[seat.member_id].account_id, table.members[seat.member_id].name)
+                for seat in table.seats
+            )
         self._history_contexts[table] = dict(context, game_id=game_id)
         return game_id
 
@@ -146,8 +135,6 @@ class GameTableService:
         if not table.tournament_id:
             if self._game_service.is_over(game_id):
                 transition = self._build_post_game_transition(table, game_id)
-            elif player_checks:
-                transition = self._build_abort_transition(table)
         self.record_completed_game_for_table(table.table_code, game_id)
         table.release_game()
         table.finished_game_close = None
@@ -155,6 +142,21 @@ class GameTableService:
         if transition is not None:
             table.begin_post_game_transition(transition, clock=lambda: self._clock_ms() / 1000)
         self._apply_post_game_seats_if_ready(table)
+        self._game_service.remove_game(game_id)
+        self._history_contexts.pop(table, None)
+        if self._game_activity_service is not None:
+            self._game_activity_service.clear_game(game_id)
+
+    def release_retired_tournament_game(self, table):
+        """Release an already recorded tournament game after its review window."""
+        if not table.tournament_id or not getattr(table, 'tournament_table_retired', False):
+            raise ValueError('The tournament table is not retired.')
+        game_id = table.active_game_id
+        if game_id is None:
+            return
+        if not self._game_service.is_over(game_id):
+            raise ValueError('The tournament game is still active.')
+        table.release_game()
         self._game_service.remove_game(game_id)
         self._history_contexts.pop(table, None)
         if self._game_activity_service is not None:
@@ -220,15 +222,7 @@ class GameTableService:
             return
         confirmation.expire(self._clock_ms() / 1000)
         if confirmation.status == 'approved':
-            self._close_game(table, player_checks=True)
-
-    def _build_abort_transition(self, table):
-        seats = tuple(seat.member_id for seat in table.seats)
-        get_teams = getattr(self._game_service, 'get_seat_team_indices', None)
-        mapping = get_teams(table.active_game_id) if get_teams else dict(enumerate(range(len(seats))))
-        return PostGameTransition(seats, tuple(str(mapping[i]) for i in range(len(seats))),
-            frozenset(), now=self._clock_ms() / 1000, response_seconds=self._post_game_response_seconds,
-            challengers=tuple(table.get_queue()))
+            self._close_game(table)
 
     def _build_post_game_transition(self, table, game_id):
         get_result = getattr(self._game_service, 'get_result', None)
@@ -281,6 +275,8 @@ class GameTableService:
         transition = table.post_game_transition
         if transition is not None and not transition.seating_blocked:
             table.apply_post_game_seats()
+            if table.active_game_id is None and table.has_post_game_ready_lineup:
+                self.start_game_for_table(table.seats[0].member_id)
 
     def expire_post_game_for_table(self, table_code):
         table = self._table_service.get_table(table_code)
@@ -314,9 +310,9 @@ class GameTableService:
         confirmation = self._table_service.get_table(table_code).end_game_confirmation
         if confirmation is not None and confirmation.status == 'pending':
             deadline = confirmation.deadline if deadline is None else min(deadline, confirmation.deadline)
-        start = self._table_service.get_table(table_code).start_game_confirmation
-        if start and start.status == 'pending':
-            deadline = start.deadline if deadline is None else min(deadline, start.deadline)
+        readiness = self._table_service.get_table(table_code).get_start_readiness(self._clock_ms() / 1000)
+        if readiness:
+            deadline = min(readiness.values()) if deadline is None else min(deadline, *readiness.values())
         return None if deadline is None else max(0, deadline - self._clock_ms() / 1000)
 
     def record_completed_game_for_table(

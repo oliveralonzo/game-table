@@ -33,7 +33,7 @@ def test_any_no_cancels_and_a_later_request_gets_a_new_identifier():
         s.service.respond_game_end('c', id, True)
 
 
-def test_all_yes_closes_and_starts_checks_without_winner_priority():
+def test_all_yes_closes_without_another_readiness_prompt():
     s = running()
     s.service.request_game_end('a')
     id = s.table.end_game_confirmation.id
@@ -42,9 +42,9 @@ def test_all_yes_closes_and_starts_checks_without_winner_priority():
         assert s.table.active_game_id == 'finished'
     s.service.respond_game_end('d', id, True)
     assert s.table.active_game_id is None
-    assert s.table.post_game_transition.snapshot()['phase'] == 'loser_checks'
-    assert s.table.post_game_transition.snapshot()['winners'] == []
-    assert all(seat.member_id is None for seat in s.table.seats)
+    assert s.table.post_game_transition is None
+    assert [seat.member_id for seat in s.table.seats] == ['a', 'b', 'c', 'd']
+    assert s.table.start_readiness == {}
 
 
 def test_timeout_is_yes_and_works_if_initiator_leaves():

@@ -9,6 +9,35 @@ class PostgresTournamentRepository:
     def __init__(self, connection_factory):
         self.connection_factory = connection_factory
 
+    def load_state(self, tournament_id):
+        with self.connection_factory() as connection:
+            row = connection.execute('SELECT revision, snapshot FROM tournament_states WHERE tournament_id = %s', (tournament_id,)).fetchone()
+            return {'revision': row[0], 'snapshot': row[1]} if row else None
+
+    def save_state(self, tournament_id, revision, snapshot):
+        with self.connection_factory() as connection:
+            row = connection.execute("""
+                INSERT INTO tournament_states (tournament_id, revision, snapshot)
+                SELECT %s, 1, %s WHERE %s = 0
+                ON CONFLICT (tournament_id) DO UPDATE
+                SET revision = tournament_states.revision + 1, snapshot = EXCLUDED.snapshot, updated_at = now()
+                WHERE tournament_states.revision = %s
+                RETURNING revision
+            """, (tournament_id, Jsonb(snapshot), revision, revision)).fetchone() if revision == 0 else connection.execute("""
+                UPDATE tournament_states SET revision = revision + 1, snapshot = %s, updated_at = now()
+                WHERE tournament_id = %s AND revision = %s RETURNING revision
+            """, (Jsonb(snapshot), tournament_id, revision)).fetchone()
+            if not row: raise ValueError('Tournament state changed in another process. Reload before continuing.')
+            return row[0]
+
+    def recoverable_states(self):
+        with self.connection_factory() as connection, connection.cursor(row_factory=dict_row) as cursor:
+            return cursor.execute("""
+                SELECT s.tournament_id, s.revision, s.snapshot FROM tournament_states s
+                JOIN tournaments t ON t.id = s.tournament_id JOIN groups g ON g.id = t.group_id
+                WHERE g.deleted_at IS NULL AND s.snapshot->>'stage' NOT IN ('completed', 'interrupted')
+            """).fetchall()
+
     def save_game(self, tournament_id, assignment_id, stage, round_number, matchup,
                   game_id, table_code, completed_at, points, winner, rounds_played, participants, summary):
         history_id = f'hist_{game_id}'
@@ -50,7 +79,7 @@ class PostgresTournamentRepository:
                                WITH ORDINALITY AS players(participant, position)
                            LEFT JOIN accounts a ON a.id = participant->>'account_id'
                        ), '[]'::jsonb) AS participant_snapshots,
-                       tg.stage, tg.qualification_round, tg.matchup
+                       tg.stage, tg.assignment_id, tg.qualification_round, tg.matchup
                 FROM tournament_games tg JOIN game_history h ON h.id = tg.game_history_id
                 WHERE tg.tournament_id = %s
                 ORDER BY h.completed_at DESC, h.id DESC
@@ -59,10 +88,11 @@ class PostgresTournamentRepository:
     def create(self, tournament):
         values = asdict(tournament)
         values['rules'] = Jsonb(values['rules'])
+        values['format_rules'] = Jsonb(values['format_rules'])
         with self.connection_factory() as connection:
             return connection.execute("""
-                INSERT INTO tournaments (id, group_id, created_by, created_at, scheduled_at, rules, status)
-                SELECT %(id)s, g.id, %(created_by)s, %(created_at)s, %(scheduled_at)s, %(rules)s, %(status)s
+                INSERT INTO tournaments (id, group_id, created_by, created_at, scheduled_at, rules, status, format_rules)
+                SELECT %(id)s, g.id, %(created_by)s, %(created_at)s, %(scheduled_at)s, %(rules)s, %(status)s, %(format_rules)s
                 FROM groups g WHERE g.id = %(group_id)s AND g.deleted_at IS NULL
                 AND EXISTS (SELECT 1 FROM group_memberships m WHERE m.group_id = g.id
                     AND m.account_id = %(created_by)s AND m.left_at IS NULL AND m.role IN ('owner', 'admin'))
@@ -75,6 +105,7 @@ class PostgresTournamentRepository:
                 DELETE FROM tournaments t USING groups g
                 WHERE t.id = %s AND t.status = 'scheduled'
                     AND NOT EXISTS (SELECT 1 FROM tournament_games tg WHERE tg.tournament_id = t.id)
+                    AND NOT EXISTS (SELECT 1 FROM tournament_states ts WHERE ts.tournament_id = t.id AND ts.snapshot->>'active' = 'true')
                     AND g.id = t.group_id AND g.deleted_at IS NULL
                     AND EXISTS (SELECT 1 FROM group_memberships m WHERE m.group_id = g.id
                         AND m.account_id = %s AND m.left_at IS NULL AND m.role IN ('owner', 'admin'))
@@ -107,7 +138,8 @@ class PostgresTournamentRepository:
                 INSERT INTO tournament_attendance_intents (tournament_id, account_id, response, updated_at)
                 SELECT t.id, %s, %s, %s FROM tournaments t JOIN groups g ON g.id = t.group_id
                 WHERE t.id = %s AND t.status = 'scheduled'
-                    AND NOT EXISTS (SELECT 1 FROM tournament_games tg WHERE tg.tournament_id = t.id) AND g.deleted_at IS NULL
+                    AND NOT EXISTS (SELECT 1 FROM tournament_games tg WHERE tg.tournament_id = t.id)
+                    AND NOT EXISTS (SELECT 1 FROM tournament_states ts WHERE ts.tournament_id = t.id AND ts.snapshot->>'active' = 'true') AND g.deleted_at IS NULL
                 AND EXISTS (SELECT 1 FROM group_memberships m WHERE m.group_id = t.group_id
                     AND m.account_id = %s AND m.left_at IS NULL)
                 ON CONFLICT (tournament_id, account_id) DO UPDATE

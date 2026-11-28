@@ -144,7 +144,7 @@ function AppContent({ gamePlugin }: { gamePlugin: FrontendGamePlugin }) {
       routeTableCode === state.lastTableEvent.table_code
     ) {
       setRouteMembershipStatus("idle");
-      navigate(previousTableReturnUrl.current, { replace: true, state: { homeTab: "tables" } });
+      navigate(state.lastTableEvent.return_url ?? previousTableReturnUrl.current, { replace: true, state: { homeTab: "tables" } });
     }
   }, [navigate, routeTableCode, state.lastTableEvent]);
 
@@ -159,7 +159,7 @@ function AppContent({ gamePlugin }: { gamePlugin: FrontendGamePlugin }) {
     if (!routeTableCode) {
       setRouteMembershipStatus("idle");
 
-      if (tableCode && !visitingGameActivity) {
+      if (tableCode && selfMemberId && !visitingGameActivity) {
         rootLeaveTimeoutRef.current = window.setTimeout(() => {
           socketActionsRef.current.leaveTable(
             (message) => alert(message),
@@ -177,7 +177,7 @@ function AppContent({ gamePlugin }: { gamePlugin: FrontendGamePlugin }) {
       };
     }
 
-    if (tableCode && tableCode !== routeTableCode) {
+    if (tableCode && selfMemberId && tableCode !== routeTableCode) {
       if (leavingForRouteRef.current === routeTableCode) return;
 
       leavingForRouteRef.current = routeTableCode;

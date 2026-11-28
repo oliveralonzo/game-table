@@ -96,6 +96,9 @@ def register_table_events(
         await sio.emit("table:list_updated", {"tables": tables})
 
     async def _broadcast_table_state_update(table_code: str):
+        checkpoint = getattr(sio, 'checkpoint_tournament_table', None)
+        if checkpoint:
+            checkpoint(table_service.get_table(table_code))
         await _broadcast_table_list_update()
 
         try:
@@ -450,7 +453,7 @@ def register_table_events(
 
             tournament_join = getattr(sio, 'tournament_table_joined', None)
             if tournament_join:
-                tournament_join(table_service.get_table(table_code))
+                await tournament_join(table_service.get_table(table_code), member_id)
 
             return {
                 "table_code": table_code,
@@ -636,7 +639,7 @@ def register_table_events(
             await _broadcast_table_state_update(table_code)
             tournament_join = getattr(sio, 'tournament_table_joined', None)
             if tournament_join:
-                tournament_join(table_service.get_table(table_code))
+                await tournament_join(table_service.get_table(table_code), member_id)
 
             return {
                 "assigned": True,
@@ -752,6 +755,8 @@ def register_table_events(
                 before = (table.get_post_game_transition_view(), table.end_game_confirmation.snapshot() if table.end_game_confirmation else None, table.get_unseat_view(), dict(table.finished_game_close) if table.finished_game_close else None)
                 start = table.start_game_confirmation
                 prior_start = start.status if start else None
+                prior_readiness = dict(table.start_readiness)
+                table.get_start_readiness(time.time())
                 if start:
                     start.expire(time.time())
                 table.expire_unseat(time.time())
@@ -760,7 +765,7 @@ def register_table_events(
                     game_table_service.expire_game_end_for_table(table_code)
                     game_table_service.expire_post_game_for_table(table_code)
                 after = (table.get_post_game_transition_view(), table.end_game_confirmation.snapshot() if table.end_game_confirmation else None, table.get_unseat_view(), dict(table.finished_game_close) if table.finished_game_close else None)
-                if after != before or (start and start.status != prior_start):
+                if after != before or table.start_readiness != prior_readiness or (start and start.status != prior_start):
                     await _broadcast_table_state_update(table_code)
                 delay = _table_wait_seconds(table_code)
                 if delay is None:
@@ -778,6 +783,23 @@ def register_table_events(
             post_game_tasks[table_code] = asyncio.create_task(
                 _run_post_game_deadlines(table_code, table_service.get_table(table_code)))
 
+    async def force_close_tournament_table(table, return_url):
+        if not getattr(table, 'tournament_table_retired', False):
+            raise ValueError('The tournament table is not retired.')
+        release = getattr(game_table_service, 'release_retired_tournament_game', None)
+        if release:
+            release(table)
+        for member_id in tuple(table.members):
+            sessions = session_registry.get_sids_for_member_id(member_id)
+            table_service.leave_table(member_id)
+            session_registry.remove_member_sessions(member_id)
+            for sid in sessions:
+                await sio.emit('table:removed', {'table_code': table.table_code, 'return_url': return_url}, to=sid)
+                await sio.leave_room(sid, table.table_code)
+        await _broadcast_table_list_update()
+
+    sio.force_close_tournament_table = force_close_tournament_table
+    sio.start_tournament_table = getattr(game_table_service, 'start_game_for_table', None)
     sio.publish_table_update = _broadcast_table_state_update
     sio.schedule_table_deadline = _schedule_post_game_deadline
 
@@ -1059,6 +1081,7 @@ def register_table_events(
             if data.get("invite_token") is not None and (not table_service.table_exists(table_code) or not _matches_invitation(table_code, data)):
                 raise ValueError("Invitation has expired.")
             exists = table_service.table_exists(table_code)
+            joinable = exists and not getattr(table_service.get_table(table_code), "tournament_table_retired", False)
             account_member_name = None
 
             if exists:
@@ -1074,7 +1097,7 @@ def register_table_events(
             return {
                 "table_code": table_code,
                 "exists": exists,
-                "joinable": exists,
+                "joinable": joinable,
                 "account_member_name": account_member_name,
             }
 

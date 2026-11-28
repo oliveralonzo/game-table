@@ -21,8 +21,6 @@ def service():
 @pytest.mark.parametrize('action,args,message', [
     ('add_seat', (), 'Only host may add seats.'),
     ('remove_seat', (), 'Only host may modify seat count.'),
-    ('prepare_game_start', (), 'Only host may start the game.'),
-    ('attach_game', ('game',), 'Only host may attach the game.'),
     ('unassign_seat', (0,), 'Only a seated host may unassign other members.'),
 ])
 def test_private_service_rejects_nonhost_without_mutating(service, action, args, message):
@@ -46,11 +44,9 @@ def test_private_service_requires_table_membership(service, action, args):
 
 def test_permissions_follow_host_transfer(service):
     service.transfer_host('host', 'player')
-    for action in [service.add_seat, service.remove_seat, service.prepare_game_start]:
+    for action in [service.add_seat, service.remove_seat]:
         with pytest.raises(PermissionError):
             action('host')
-    with pytest.raises(PermissionError):
-        service.attach_game('host', 'game')
     with pytest.raises(PermissionError):
         service.unassign_seat('host', 1)
     service.add_seat('player')

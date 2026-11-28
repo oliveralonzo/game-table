@@ -65,8 +65,12 @@ export interface PostGameTransitionView {
 }
 
 export interface TableView {
+    tournament_table_retired?: boolean;
+    tournament_progress?: { stage: string; round: number; knockout_stage: "semifinal" | "final";
+        closes_at: number; assignments: Record<string, string>; tournament_url: string } | null;
     finished_game_close?: { game_id: string; deadline: number | null; reviewing: boolean; reviewed: boolean } | null;
     unseat?: { confirmations: Record<string, { id: string; seat_index: number; deadline: number; requester_name?: string | null }>; cooldowns: Record<string, number> };
+    start_readiness?: Record<string, number>;
     start_game_confirmation?: { id: string; deadline: number; status: "pending" | "approved" | "cancelled"; responses: Record<string, boolean | null> } | null;
     end_game_confirmation?: { id: string; game_id: string; deadline: number; status: "pending" | "approved" | "cancelled"; responses: Record<string, boolean | null> } | null;
     host_name?: string | null;

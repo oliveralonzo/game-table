@@ -335,10 +335,9 @@ class TableService(TableSessionService[RulesT]):
 
         table_code, table = self._get_table_for_member(member_id)
 
-        if not self._permissions.can_start_game(table, member_id):
-            raise PermissionError("Only host may start the game.")
-
         player_count = table.prepare_game_start()
+        if not any(seat.member_id == member_id for seat in table.seats):
+            raise PermissionError("Only seated players may start the game.")
 
         self._last_activity[table_code] = time.time()
 
@@ -356,8 +355,8 @@ class TableService(TableSessionService[RulesT]):
 
         table_code, table = self._get_table_for_member(member_id)
 
-        if not self._permissions.can_start_game(table, member_id):
-            raise PermissionError("Only host may attach the game.")
+        if not any(seat.member_id == member_id for seat in table.seats):
+            raise PermissionError("Only seated players may attach the game.")
 
         table.attach_game(game_id)
 

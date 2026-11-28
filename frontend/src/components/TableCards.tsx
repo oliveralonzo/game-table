@@ -4,11 +4,11 @@ import type { SavedTable } from "game-table/context/SavedTablesContext";
 
 type Preview = Pick<SavedTable, "table_code" | "seats" | "members" | "seat_count"> & { host_id?: string | null };
 export default function TableCards<T extends Preview>({ tables, getKey, isClosing, onClosed, onEnter, onRemove, canRemove, removeLabel, isPending,
-    creating, onCreate, createLabel, disabled = false, showCreate = true, className = "" }: {
+    creating, onCreate, createLabel, horizontal = false, disabled = false, showCreate = true, className = "" }: {
     tables: T[]; getKey: (table: T) => string; isClosing: (table: T) => boolean;
     onClosed: (table: T) => void; onEnter: (table: T) => void; onRemove?: (table: T) => void;
     canRemove?: (table: T) => boolean; removeLabel?: string;
-    createLabel: string; isPending?: (table: T) => boolean; creating: boolean; onCreate: () => void; disabled?: boolean; showCreate?: boolean; className?: string;
+    horizontal?: boolean; createLabel: string; isPending?: (table: T) => boolean; creating: boolean; onCreate: () => void; disabled?: boolean; showCreate?: boolean; className?: string;
 }) {
     const tableGrid = useRef<HTMLDivElement | null>(null);
     const cardPositions = useRef(new Map<string, { left: number; top: number }>());
@@ -36,7 +36,7 @@ export default function TableCards<T extends Preview>({ tables, getKey, isClosin
     useLayoutEffect(() => () => {
         layoutAnimations.current.forEach(animation => animation.cancel());
     }, []);
-    return <div ref={tableGrid} className={`relative grid grid-cols-2 gap-3 ${className}`}>
+    return <div ref={tableGrid} className={`relative grid gap-3 ${horizontal ? "grid-flow-col auto-cols-[minmax(10rem,45%)] overflow-x-auto pb-2" : "grid-cols-2"} ${className}`}>
         {tables.map(table => <div key={getKey(table)} data-card-key={getKey(table)} className="min-w-0">
             <TableCard table={table} pending={isPending?.(table)} closing={isClosing(table)} onClosed={() => onClosed(table)}
                 onEnter={() => onEnter(table)} onRemove={onRemove && (!canRemove || canRemove(table)) ? () => onRemove(table) : undefined} removeLabel={removeLabel} />

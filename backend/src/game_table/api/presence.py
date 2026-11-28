@@ -157,4 +157,5 @@ def create_game_table_asgi_app(
         sio,
         other_asgi_app=http_app,
         socketio_path=socketio_path,
+        on_startup=getattr(sio, "recover_tournaments", None),
     )
